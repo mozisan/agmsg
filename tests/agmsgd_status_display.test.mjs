@@ -202,6 +202,20 @@ test('multiple project registrations produce one seat line', t => {
   assert.equal(status().split('\n').filter(line => line.startsWith('Codex test/alice:')).length, 1);
 });
 
+test('desktop queue compatibility distinguishes unavailable wake from unavailable cancellation', async t => {
+  const f = codexStartupFixture(t, ['alice', 'bob']);
+  writeFileSync(join(f.root, 'run/delivery-choice'), 'codex\t*\tdesktop\n');
+  const rows = [
+    { seat: '["test","alice"]', thread, state: 'blocked', reason: 'desktop_queue_list_unsupported' },
+    { seat: '["test","bob"]', thread, state: 'addressable', reason: 'desktop_queue_delete_unsupported' },
+  ];
+  await fakeDaemon(t, f, { codex: rows });
+  const text = await runAsync(f.root);
+  assert.match(text, /Codex test\/alice: desktop hooks; idle wake unavailable \(desktop_queue_list_unsupported\)/);
+  assert.match(text, /Codex test\/bob: desktop hooks with idle wake; automatic cancellation unavailable/);
+  assert.deepEqual(JSON.parse(await runAsync(f.root, ['--json'])).codex_seats.seats, rows);
+});
+
 test('terminal-poke seats are shown with the channel\'s own status vocabulary', async t => {
   const f = fixture(t);
   await fakeDaemon(t, f, {

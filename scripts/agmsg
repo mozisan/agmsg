@@ -15,7 +15,8 @@ commands:
   daemon start|stop|status|enable|disable   manage the agmsgd beta daemon
     status --all                           include older destination records
     status --json                          machine-readable status
-  delivery [status|agmsgd|monitor|turn|both|off]   how messages reach this agent
+  delivery [status|agmsgd|desktop|monitor|turn|both|off]   how messages reach this agent
+  delivery desktop|status|off --global [--type codex|claude-code]   manage desktop user hooks
   plugin list|install|update|remove|trust|untrust   manage plugin drivers
   --version                                 print the installed version
   help                                      show this message

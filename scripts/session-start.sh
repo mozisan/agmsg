@@ -51,6 +51,12 @@ PROJECT="${2:?Missing project_path}"
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 SKILL_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 RUN_DIR="$SKILL_DIR/run"
+# A cached monitor hook must not replace a desktop actas destination.
+if [ -f "$RUN_DIR/delivery-choice" ]; then
+  # shellcheck disable=SC1091
+  . "$SCRIPT_DIR/lib/daemon-state.sh"
+  [ "$(agmsg_delivery_choice_get "$TYPE" "$PROJECT")" != desktop ] || exit 0
+fi
 # shellcheck disable=SC1091
 source "$SCRIPT_DIR/lib/actas-lock.sh"
 # shellcheck disable=SC1091

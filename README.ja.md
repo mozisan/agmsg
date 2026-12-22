@@ -171,6 +171,10 @@ agmsgdが有効なまま止まると、次の通常のagmsgスクリプト操作
 
 ### デスクトップアプリ
 
+このフォークでは、Mac で一度 [`agmsg delivery desktop --global`](docs/desktop-inbox.ja.md) を実行し、ユーザーフックを確認して会話を開き直す。以降は参加済みのチームなら、新しい Git ワークツリーでも `actas` だけで受信できる。プロジェクトにフックを追加する必要はない。未設定と従来の `agmsgd` が切り替わり、`off`・`monitor`・`turn`・`both` は維持される。
+
+作業中は同期フックが本文を渡す。待機中は Codex ではこのフォークの agmsgd、Claude Code では `asyncRewake` が会話を起こす。ChatGPT.app の更新後も agmsg がキュー API の互換性を操作ごとに確認する。自動起動や予約の取り消しが使えない場合は `agmsg daemon status` で原因を確認できる。隔離した ChatGPT.app と Claude.app の Code タブの Local で、別々のワークツリー間の往復受信を確認した。モデルはローカルの模擬 API を使用し、通常のログイン環境は未検証。
+
 Claudeデスクトップアプリの **Codeタブ**にあるClaude Codeと、**Codexデスクトップアプリ（ChatGPT.app）**のCodexは、agmsgチームに参加できる。macOS、agmsg 1.8.2、ログイン時に起動するagmsgdで確認済み。ターミナル2席とアプリ2席の間で、アプリが関わる全10方向の送受信が成功し、アイドル中のアプリの会話にも送信後1–5秒で通知が届いた。
 
 Claude CodeのCodeタブでは **Local** セッションを選び、プロジェクトのフォルダを選択する。Cloudセッションはこのマシンのinstallに届かない。フォルダを選ばないと一時的なscratch workspaceが使われるため、長く使う席ではフォルダを選ぶ。Codexアプリではプロジェクトを開く。アプリは `~/.codex` を使う。シェルはネットワーク無効のsandbox内で動くため、ローカルの `send` と `inbox` は使えるが、remote syncなどのネットワーク操作はそのシェルからは動かない。

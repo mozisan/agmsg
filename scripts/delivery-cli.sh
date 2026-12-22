@@ -2,10 +2,12 @@
 # `agmsg delivery`: how incoming messages reach this agent, in one place.
 #
 #   agmsg delivery [status] [--type <type>] [--project <path>]
-#   agmsg delivery agmsgd|monitor|turn|both|off [--type <type>] [--project <path>]
+#   agmsg delivery agmsgd|desktop|monitor|turn|both|off [--type <type>] [--project <path>]
 #
-# It only calls daemon.sh (the install-wide agmsgd) and delivery.sh (this
-# project's hooks). The mode values handed to delivery.sh are unchanged:
+#   agmsg delivery desktop|status|off --global [--type codex|claude-code]
+#
+# --global manages user hooks without modifying projects or starting services.
+# Project choices use daemon.sh and delivery.sh. The mode values are unchanged:
 # `monitor` is only SHOWN as "monitor (legacy)". Choosing agmsgd runs
 # `daemon enable` (when it is not on yet) and installs the project's SessionStart
 # hook (the same hook as monitor mode); session-start.sh reads the recorded choice
@@ -31,13 +33,14 @@ export SKILL_DIR
 _usage() {
   cat >&2 <<'USAGE'
 usage: agmsg delivery [status] [--type <type>] [--project <path>]
-       agmsg delivery agmsgd|monitor|turn|both|off [--type <type>] [--project <path>]
+       agmsg delivery agmsgd|desktop|monitor|turn|both|off [--type <type>] [--project <path>]
+       agmsg delivery desktop|status|off --global [--type codex|claude-code]
 USAGE
 }
 
-ACTION="status" TYPE="" PROJECT=""
+ACTION="status" TYPE="" PROJECT="" GLOBAL=0
 case "${1:-}" in
-  status|agmsgd|monitor|turn|both|off) ACTION="$1"; shift ;;
+  status|agmsgd|desktop|monitor|turn|both|off) ACTION="$1"; shift ;;
   ''|--*) ;;
   *) _usage; exit 2 ;;
 esac
@@ -45,25 +48,41 @@ while [ "$#" -gt 0 ]; do
   case "$1" in
     --type) TYPE="${2:?--type needs a value}"; shift 2 ;;
     --project) PROJECT="${2:?--project needs a value}"; shift 2 ;;
+    --global) GLOBAL=1; shift ;;
     *) _usage; exit 2 ;;
   esac
 done
+if [ "$GLOBAL" = 1 ]; then
+  [ -z "$PROJECT" ] || { _usage; exit 2; }
+  # shellcheck disable=SC1091
+  . "$SCRIPT_DIR/lib/node.sh"
+  node_path="$(agmsg_desktop_node "$SKILL_DIR")" || {
+    echo "Desktop delivery requires Node.js with node:sqlite." >&2
+    exit 1
+  }
+  global_cmd=("$node_path" --no-warnings "$SCRIPT_DIR/daemon/channels/desktop-global.mjs" "$ACTION" "$TYPE")
+  if [ "$ACTION" = status ]; then exec "${global_cmd[@]}"; fi
+  _agmsg_role_session_write "${global_cmd[@]}"
+  exit
+fi
 [ -n "$PROJECT" ] || PROJECT="$(pwd)"
 [ -n "$TYPE" ] || TYPE="$(agmsg_detect_cli_type)"
+if agmsg_desktop_global "$TYPE"; then
+  PROJECT="$(agmsg_desktop_project "$TYPE" "$PROJECT")"
+fi
 
 offer="$(bash "$SCRIPT_DIR/daemon.sh" offer "$TYPE" 2>/dev/null || true)"
 CANON_PROJECT="$(agmsg_canonical_path "$PROJECT")"
 
 # Record what this project chose, in run/delivery-choice ("<type> <project>
-# <value>"): the daemon, the shim and the session hooks read it, so a project that
-# chose something other than agmsgd is not delivered to by agmsgd. Only this
-# command writes it; a project that never chose has no line and is unchanged.
+# <value>"). Append the choice after any existing user default. Readers
+# include the daemon, the shim and the session hooks.
 _choice_write_unlocked() {   # <value>
   local file="$SKILL_DIR/run/delivery-choice" tmp
   mkdir -p "$SKILL_DIR/run" 2>/dev/null || return 1
   tmp="$(mktemp "$SKILL_DIR/run/.delivery-choice.XXXXXX")" || return 1
   {
-    [ ! -f "$file" ] || awk -F'\t' -v t="$TYPE" -v p="$CANON_PROJECT" '!($1 == t && $2 == p)' "$file"
+    [ ! -f "$file" ] || AGMSG_CHOICE_PROJECT="$CANON_PROJECT" awk -F'\t' -v t="$TYPE" '!($1 == t && $2 == ENVIRON["AGMSG_CHOICE_PROJECT"])' "$file"
     printf '%s\t%s\t%s\n' "$TYPE" "$CANON_PROJECT" "$1"
   } > "$tmp" || { rm -f "$tmp"; return 1; }
   chmod 600 "$tmp" 2>/dev/null || true
@@ -97,7 +116,13 @@ case "$ACTION" in
     out="$(bash "$SCRIPT_DIR/delivery.sh" status "$TYPE" "$PROJECT")"
     mode="$(sed -n 's/^mode: *\([a-z]*\).*/\1/p' <<<"$out" | head -1)"
     chosen="$(agmsg_delivery_choice_get "$TYPE" "$PROJECT")"
-    if [ -n "$chosen" ] && [ "$chosen" != agmsgd ]; then
+    if [ "$chosen" = desktop ]; then
+      if agmsg_desktop_global "$TYPE"; then
+        echo "this project: desktop (user hooks)"
+      else
+        echo "this project: desktop (opt-in hooks)"
+      fi
+    elif [ -n "$chosen" ] && [ "$chosen" != agmsgd ]; then
       echo "this project: $(_mode_label "$chosen") chosen — agmsgd does not deliver here"
     elif [ "$mode" = agmsgd ] || { [ "$TYPE" != claude-code ] && { [ "$chosen" = agmsgd ] || { [ -z "$chosen" ] && [ "$offer" = agmsgd=on ]; }; }; }; then
       # For Claude Code delivery.sh decides (agmsgd only while it is on), so this
@@ -107,6 +132,13 @@ case "$ACTION" in
       echo "this project: $(_mode_label "$mode")"
     fi
     printf '%s\n' "$out"
+    ;;
+  desktop)
+    bash "$SCRIPT_DIR/delivery.sh" set desktop "$TYPE" "$CANON_PROJECT"
+    _record_choice desktop
+    if [ "$TYPE" = codex ] && [ "$offer" != agmsgd=on ]; then
+      echo "Codex idle wake needs this fork's running agmsgd. No service was started."
+    fi
     ;;
   agmsgd)
     case "$offer" in

@@ -19,12 +19,24 @@ AGENT_TYPE_SQL=$(printf '%s' "$AGENT_TYPE" | LC_ALL=C sed "s/'/''/g")
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 SKILL_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"  # resolve-project.sh requires SKILL_DIR
-TEAMS_DIR="$SCRIPT_DIR/../teams"
+TEAMS_DIR="$SKILL_DIR/teams"
 # shellcheck disable=SC1091
 source "$SCRIPT_DIR/lib/resolve-project.sh"
 # shellcheck disable=SC1091
 source "$SCRIPT_DIR/lib/storage.sh"
-PROJECT_SQL_IN=$(agmsg_project_sql_in_list "$PROJECT_PATH")
+if agmsg_desktop_global "$AGENT_TYPE" && [ -d "$PROJECT_PATH" ] && [ "${AGMSG_RESOLVE_PROJECT:-1}" != 0 ]; then
+  PROJECT_PATH="$(agmsg_desktop_project "$AGENT_TYPE" "$PROJECT_PATH")"
+  PROJECT_SQL_IN=$(agmsg_project_sql_in_list "$PROJECT_PATH")
+  # shellcheck disable=SC1091
+  source "$SCRIPT_DIR/lib/daemon-state.sh"
+  if [ "$(agmsg_delivery_choice_get "$AGENT_TYPE" "$PROJECT_PATH")" = desktop ]; then
+    while IFS= read -r linked; do
+      PROJECT_SQL_IN="$PROJECT_SQL_IN,$(agmsg_project_sql_in_list "$linked")"
+    done < <(agmsg_desktop_siblings "$AGENT_TYPE" "$PROJECT_PATH")
+  fi
+else
+  PROJECT_SQL_IN=$(agmsg_project_sql_in_list "$PROJECT_PATH")
+fi
 
 [ -d "$TEAMS_DIR" ] || exit 0
 

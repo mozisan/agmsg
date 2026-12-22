@@ -363,7 +363,12 @@ agmsg_delivery_choice_get() {   # <type> <project>
   local file="$_AGMSG_DAEMON_ROOT/run/delivery-choice" project="$2"
   [ -r "$file" ] && [ -n "$project" ] || return 0
   project="$(cd -- "$project" 2>/dev/null && pwd -P)" || project="$2"
-  awk -F'\t' -v t="$1" -v p="$project" '$1 == t && $2 == p { c = $3 } END { if (c != "") print c }' "$file" 2>/dev/null
+  AGMSG_CHOICE_PROJECT="$project" awk -F'\t' -v t="$1" '
+    $1 == t && $2 == ENVIRON["AGMSG_CHOICE_PROJECT"] { c = $3 }
+    $1 == t && $2 == "*" && $3 == "desktop" && (t == "codex" || t == "claude-code") {
+      if (c == "" || c == "agmsgd") c = "desktop"
+    }
+    END { if (c != "") print c }' "$file" 2>/dev/null
 }
 
 # Make this project read as agmsgd-off when it chose something other than agmsgd,

@@ -20,6 +20,7 @@ set -euo pipefail
 #   monitor  — SessionStart hook → Claude Code Monitor tool → watch.sh stream
 #   turn     — Stop hook → check-inbox.sh between turns (legacy)
 #   both     — monitor primary; turn as per-session safety net
+#   desktop  — synchronous inbox hooks with a separate idle wake
 #   off      — no automatic delivery
 #
 # `status` reports configured delivery hooks. For Claude Code, `mode: monitor`
@@ -195,6 +196,10 @@ agmsg_delivery_apply_default() {
   strip_agmsg_event_file "$tmp_state" "PostToolUse"
   # And the per-prompt seat reminder (monitor/both only), for the same reason.
   strip_agmsg_event_file "$tmp_state" "UserPromptSubmit"
+  if [ "$type" = codex ] || [ "$type" = claude-code ]; then
+    strip_agmsg_event_file "$tmp_state" "PreToolUse"
+    strip_agmsg_event_file "$tmp_state" "Interrupt"
+  fi
 
   # 2) Re-add what this mode wants.
   #
@@ -214,6 +219,27 @@ agmsg_delivery_apply_default() {
     pr_cmd="$(_agmsg_shq "$SKILL_DIR/scripts/seat-reminder.sh") $(_agmsg_shq "$type") $(_agmsg_shq "$project")"
   fi
   case "$mode" in
+    desktop)
+      local runner helper event handler
+      agmsg_desktop_node "$SKILL_DIR" >/dev/null || {
+        echo "Desktop delivery requires Node.js with node:sqlite." >&2
+        return 1
+      }
+      runner="/bin/bash $(_agmsg_shq "$SKILL_DIR/scripts/lib/desktop-hook.sh") $(_agmsg_shq "$type") $(_agmsg_shq "$project")"
+      helper="/bin/bash $(_agmsg_shq "$SKILL_DIR/scripts/lib/desktop-inbox.sh") hook"
+      for event in SessionStart UserPromptSubmit PreToolUse PostToolUse Stop Interrupt SessionEnd; do
+        handler=""
+        case "$type:$event" in
+          codex:UserPromptSubmit|codex:PreToolUse|codex:PostToolUse) handler=desktop_context ;;
+        esac
+        add_event_entry_file "$tmp_state" "$event" "$helper $runner $event" "" "$handler"
+      done
+      if [ "$type" = claude-code ]; then
+        for event in SessionStart Stop; do
+          add_event_entry_file "$tmp_state" "$event" "$runner $event listen" "" rewake
+        done
+      fi
+      ;;
     monitor)
       local ss="$(_agmsg_shq "$SKILL_DIR/scripts/session-start.sh") $(_agmsg_shq "$type") $(_agmsg_shq "$project")"
       local se="$(_agmsg_shq "$SKILL_DIR/scripts/session-end.sh") $(_agmsg_shq "$type") $(_agmsg_shq "$project")"
@@ -808,8 +834,8 @@ do_set() {
   # to this engine-level vocabulary alongside the other four so a type can
   # list it in delivery_modes=; the per-type gate just below still rejects
   # it for every type that does not.
-  case "$MODE" in monitor|turn|both|agmsgd|off) ;; *)
-    echo "Unknown mode: $MODE (use monitor|turn|both|agmsgd|off)" >&2; exit 1 ;;
+  case "$MODE" in monitor|turn|both|agmsgd|desktop|off) ;; *)
+    echo "Unknown mode: $MODE (use monitor|turn|both|agmsgd|desktop|off)" >&2; exit 1 ;;
   esac
   # Second: does THIS type accept the mode? A type declares the modes its CLI
   # accepts via the delivery_modes= manifest key (e.g. codex omits 'both' — the
@@ -827,11 +853,19 @@ do_set() {
       exit 1 ;;
   esac
 
+  if [ "$MODE" = desktop ] && [ "$(agmsg_storage_driver)" != sqlite ]; then
+    echo "Desktop delivery requires the SQLite storage driver." >&2
+    exit 1
+  fi
   apply_settings "$TYPE" "$PROJECT" "$MODE"
 
   echo "Delivery mode set to '$MODE' for $PROJECT ($TYPE)"
 
   case "$MODE" in
+    desktop)
+      kill_all_watchers "$PROJECT" "$TYPE" >/dev/null 2>&1 || true
+      echo "Review and trust the desktop hooks, restart the chat and run actas for its seat. No Monitor is needed."
+      ;;
     monitor|both)
       # Type-specific enable side effects (shim install, watcher directive, …)
       # live in the type's plug as agmsg_delivery_on_enable; default is none.
@@ -980,7 +1014,20 @@ do_status() {
   # (agmsg_delivery_status); default is JSON event-hooks, rule-file types override.
   if [ -n "$TYPE" ] && [ -n "$PROJECT" ]; then
     agmsg_delivery_load_plug "$TYPE"
-    if _status_project_on_agmsgd "$TYPE" "$PROJECT"; then
+    if agmsg_desktop_global "$TYPE"; then
+      PROJECT="$(agmsg_desktop_project "$TYPE" "$PROJECT")"
+    fi
+    # shellcheck disable=SC1091
+    . "$SCRIPT_DIR/lib/daemon-state.sh"
+    if [ "$(agmsg_delivery_choice_get "$TYPE" "$PROJECT")" = desktop ]; then
+      echo "mode: desktop (synchronous inbox hooks)"
+      if [ "$TYPE" = codex ]; then
+        echo "Idle wake requires this fork's agmsgd and trusted hooks."
+      else
+        echo "Idle wake uses Claude Code asyncRewake. No Monitor is needed."
+      fi
+      return 0
+    elif _status_project_on_agmsgd "$TYPE" "$PROJECT"; then
       # The hooks file can still hold Monitor hooks from before the project
       # went to agmsgd; reporting them as the mode made a session start a Monitor.
       local hooks_out

@@ -9,6 +9,10 @@ import { delimiter, dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { accessSync, constants, lstatSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { logLine } from "../log.mjs";
 import { optedOutOfAgmsgd } from "./delivery-choice.mjs";
+import { session as desktopSession } from "./desktop.mjs";
+import { addWake } from "./desktop-queue.mjs";
+import { queueSupport } from "./desktop-queue-schema.mjs";
+import { admitWake, finishWake, reconcile, stillNeeded } from "./desktop-codex.mjs";
 import { createSeatBook } from "../seat-book.mjs";
 import { withImmediateTransaction } from "../db.mjs";
 import {
@@ -453,9 +457,11 @@ export function createCodexQueueChannel({
       saveSeat(book, { seat, thread: record.thread, codexHome: record.codex_home, state: "blocked", reason: "role_session_project_mismatch" });
       return;
     }
-    // A project that chose something other than agmsgd gets no new notices.
+    // Only the desktop mode shares this channel with default delivery.
+    // Its hooks own the inbox. The daemon only wakes an idle conversation.
     const optedOut = optedOutOfAgmsgd(installRoot, "codex", record.project);
-    if (optedOut) {
+    const desktop = optedOut === "desktop";
+    if (optedOut && !desktop) {
       saveSeat(book, { seat, thread: record.thread, codexHome: record.codex_home, state: "unaddressable", reason: `delivery_chosen_${optedOut}` });
       return;
     }
@@ -476,7 +482,7 @@ export function createCodexQueueChannel({
 
     let snapshot;
     try {
-      snapshot = readSnapshot(store, team, agent, latestNotifiedCursor(db, seat));
+      snapshot = readSnapshot(store, team, agent, desktop ? "" : latestNotifiedCursor(db, seat));
     } catch (error) {
       saveSeat(book, { seat, thread: record.thread, codexHome: record.codex_home, state: "blocked", reason: `message_store_unreadable:${error.message}` });
       return;
@@ -496,6 +502,38 @@ export function createCodexQueueChannel({
       saveSeat(book, { seat, thread: record.thread, codexHome: record.codex_home, state: "addressable", reason: "shared_codex_home_queue_pending" });
       return;
     }
+    let target, booking, queueReason;
+    if (desktop && !stopped) {
+      target = desktopSession(installRoot, "codex", record.project, record.codex_home, record.thread);
+      const client = { executable: queueExecutable, env: queueEnv, signal: pollSignal() ?? activePollSignal };
+      const support = await queueSupport(client);
+      assertPollActive();
+      // Do not reserve a writer or consume a receipt when we cannot
+      // reliably inspect the queue. An old wake can outlive add support.
+      const canWake = support.list && support.add;
+      const decision = admitWake(target, seat, canWake && snapshot.unread, nonce, now());
+      const { reason, outstanding } = decision;
+      queueReason = support.reason;
+      if (outstanding && support.list && (outstanding.seat !== seat || !snapshot.unread ||
+          now() - outstanding.at >= 30_000 || outstanding.at > now())) {
+        await reconcile(target, outstanding, { ...client, storageDir: paths.storageDir, now: now(),
+          onIssue: issue => { queueReason = issue; } });
+      } else if (snapshot.unread && (reason === "desktop_idle" || outstanding)) {
+        // Keep a runtime failure visible between retries. The next live
+        // check, a new destination or an empty inbox supersedes it.
+        const previous = book.get(seat);
+        if (previous?.thread === record.thread && previous.codex_home === record.codex_home &&
+            /^desktop_queue_(?!.*_unsupported$|schema_unavailable$)/.test(previous.reason)) {
+          queueReason ||= previous.reason;
+        }
+      }
+      booking = decision.booking;
+      if (reason) {
+        saveSeat(book, { seat, thread: record.thread, codexHome: record.codex_home,
+          state: canWake ? "addressable" : "blocked", reason: queueReason || reason });
+        return;
+      }
+    }
     if (!snapshot.unread || stopped) {
       saveSeat(book, { seat, thread: record.thread, codexHome: record.codex_home, state: "addressable", reason: bridge.reason });
       return;
@@ -505,6 +543,7 @@ export function createCodexQueueChannel({
     try {
       id = createPending(db, { seat, codexHome: record.codex_home, thread: record.thread, upTo: snapshot.upTo, nonce, expectedOpGen }, now);
     } catch (error) {
+      if (target) finishWake(target, booking, { started: false });
       if (error.message !== "daemon_intent_changed" && error.message !== "seat_already_pending") throw error;
       return;
     }
@@ -513,7 +552,7 @@ export function createCodexQueueChannel({
     activeController = controller;
     let result;
     try {
-      result = await queue({
+      const options = {
         executable: queueExecutable,
         env: queueEnv,
         codexHome: record.codex_home,
@@ -522,11 +561,15 @@ export function createCodexQueueChannel({
         timeoutMs,
         signal: pollSignal() ?? activeController.signal,
         onChildStart: (pid) => recordChildStart(db, id, pid, captureGroup, log),
-      });
+      };
+      result = target ? await addWake(target, booking, {
+        ...options, stillNeeded: () => stillNeeded(target, booking, paths.storageDir, now()),
+      }) : await queue(options);
     } finally {
       if (activeController === controller) activeController = null;
     }
     recordChildResult(db, id, result);
+    if (target) finishWake(target, booking, result);
     if (result.kind === "failed" && result.started === false) {
       saveSeat(book, { seat, thread: record.thread, codexHome: record.codex_home, state: "addressable", reason: result.reason });
       return;
@@ -543,7 +586,7 @@ export function createCodexQueueChannel({
     }
 
     if (result.kind === "queued") {
-      saveSeat(book, { seat, thread: record.thread, codexHome: record.codex_home, state: "addressable", reason: child.state === "expired" || child.childrenUnresolved ? child.reason : bridge.reason });
+      saveSeat(book, { seat, thread: record.thread, codexHome: record.codex_home, state: "addressable", reason: child.state === "expired" || child.childrenUnresolved ? child.reason : queueReason || bridge.reason });
       return;
     }
     saveSeat(book, {
@@ -551,7 +594,7 @@ export function createCodexQueueChannel({
       thread: record.thread,
       codexHome: record.codex_home,
       state: "addressable",
-      reason: `queue_${result.kind}:${result.reason ?? "unknown"}`,
+      reason: target ? result.reason : `queue_${result.kind}:${result.reason ?? "unknown"}`,
     });
   }
 

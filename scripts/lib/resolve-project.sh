@@ -35,6 +35,8 @@ case "$_agmsg_crlf_d" in */*) _agmsg_crlf_d="${_agmsg_crlf_d%/*}" ;; *) _agmsg_c
 unset _agmsg_crlf_d
 
 : "${SKILL_DIR:?resolve-project.sh requires SKILL_DIR}"
+# shellcheck disable=SC1091
+. "$SKILL_DIR/scripts/lib/desktop-project.sh"
 
 # shellcheck disable=SC1091
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/compat.sh"
@@ -719,6 +721,10 @@ agmsg_resolve_project() {
   # Explicit opt-out: caller passed a deliberate, possibly-unregistered path.
   if [ "${AGMSG_RESOLVE_PROJECT:-1}" = "0" ]; then
     printf '%s' "$pwd_path"; return 0
+  fi
+  if agmsg_desktop_global "$type" && [ -d "$pwd_path" ]; then
+    agmsg_desktop_project "$type" "$pwd_path"
+    return
   fi
   # 1) Per-process SessionStart marker (precise). Written only by session-start
   #    (cc monitor/both); codex never installs it, so codex relies on 2)/3).

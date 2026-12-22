@@ -128,6 +128,9 @@ _codex_actas_placement() {
 # -- no real project lives there, so such a value can only be quoting damage.
 [ -d "$PROJECT" ] || exit 0
 project_phys="$(agmsg_canonical_path "$PROJECT")"
+if agmsg_desktop_global codex; then
+  project_phys="$(agmsg_desktop_project codex "$project_phys")" || exit 1
+fi
 case "$project_phys" in
   / | /[A-Za-z] | [A-Za-z]: | [A-Za-z]:/ | [A-Za-z]:\\) exit 0 ;;
 esac
@@ -145,6 +148,19 @@ trap _codex_actas_placement EXIT
 thread=""
 if [ -n "${CODEX_THREAD_ID:-}" ]; then
   thread="$CODEX_THREAD_ID"
+fi
+desktop=0
+if [ -f "$SKILL_DIR/run/delivery-choice" ]; then
+  # shellcheck disable=SC1091
+  . "$SKILL_DIR/scripts/lib/desktop-seat.sh"
+  if [ "$(agmsg_delivery_choice_get codex "$project_phys")" = desktop ]; then
+    desktop=1
+    if [ -z "$thread" ]; then
+      echo "agmsg: desktop actas requires CODEX_THREAD_ID. No destination changed." >&2
+      exit 1
+    fi
+    agmsg_desktop_prepare codex "$project_phys" "$AGENT" "$TEAM" || exit 1
+  fi
 fi
 
 # Past this point every remaining path is an INFERENCE, and an inference may not
@@ -320,6 +336,10 @@ case "${MSYSTEM:-}" in
     ;;
 esac
 agmsg_role_session_record "$TEAM" "$AGENT" "$thread" "$project_phys" codex "$rec_owner" "$codex_home" || true
+if [ "$desktop" = 1 ]; then
+  agmsg_desktop_select codex "$thread" "$project_phys" "$codex_home" "$thread" "$AGENT" "$TEAM" || exit 1
+  exit 0
+fi
 
 # The Codex actas flow reaches this script instead of actas-claim.sh. Publish
 # the same seat request here so a resumed seat's dispatcher has an authority

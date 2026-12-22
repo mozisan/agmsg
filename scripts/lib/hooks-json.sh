@@ -178,6 +178,11 @@ add_event_entry_file() {
   local cmd_lit
   cmd_lit=$(printf '%s' "$cmd" | LC_ALL=C sed "s/'/''/g")
   local hook_obj="json_object('type','command','command','$cmd_lit'"
+  if [ "${5:-}" = rewake ]; then
+    hook_obj="$hook_obj,'async',json('true'),'asyncRewake',json('true'),'timeout',86400"
+  elif [ "${5:-}" = desktop_context ]; then
+    hook_obj="$hook_obj,'additionalContextLimit',8192"
+  fi
   if [ "$windows_wrap" = "yes" ]; then
     local cw cw_lit
     cw=$(windows_wrap "$cmd")

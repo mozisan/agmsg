@@ -210,7 +210,17 @@ agmsg_daemon_seat_report() {
         *:unknown) display="bridge could not be verified; inspect delivery.sh status codex ($record_status)" ;;
         *) display="$record_status" ;;
       esac
-      if [ -n "$chosen" ]; then
+      if [ "$chosen" = desktop ]; then
+        case "$cached" in
+          desktop_queue_delete_*)
+            display="desktop hooks with idle wake; automatic cancellation unavailable ($cached)" ;;
+          desktop_queue_add_failed|desktop_queue_add_unconfirmed)
+            display="desktop hooks; idle wake not confirmed ($cached); checking the existing reservation" ;;
+          desktop_queue_*|codex_executable_unavailable*)
+            display="desktop hooks; idle wake unavailable ($cached); check the Codex App Server queue API" ;;
+          *) display="desktop hooks with agmsgd idle wake; $record_status" ;;
+        esac
+      elif [ -n "$chosen" ]; then
         [ "$chosen" != monitor ] || chosen='monitor (legacy)'
         display="$chosen chosen; agmsgd does not deliver here"
       fi

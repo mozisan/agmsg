@@ -173,6 +173,10 @@ To return to bridge notices, run `agmsg daemon disable`, then restart the Codex 
 
 ### Desktop apps
 
+This fork offers [`agmsg delivery desktop --global`](docs/adr/0006-desktop-user-hooks.md) on macOS. Run it once for both apps, review the user hooks and reopen your chats. For an existing team, use the usual `actas` in each conversation, including in new Git worktrees. No project hook setup is needed. Enabling this option switches unconfigured projects and previous `agmsgd` choices to desktop delivery. It preserves `off`, `monitor`, `turn` and `both`.
+
+Synchronous hooks deliver inbox messages during a turn. For idle sessions, this fork's agmsgd coalesces Codex queue requests and Claude Code uses `asyncRewake`. After a ChatGPT.app update, agmsg [checks the queue API](docs/adr/0007-codex-queue-compatibility.md) per operation. Check `agmsg daemon status` if wake or cancellation is unavailable. Isolated ChatGPT.app and Claude.app Code Local sessions exchanged messages across linked worktrees using local mock model endpoints. Standard signed-in sessions remain untested.
+
 Claude Code in the Claude desktop app's **Code tab** and Codex in the **Codex desktop app (ChatGPT.app)** can join an agmsg team. Verified on macOS with agmsg 1.8.2 and agmsgd running as a login service: all ten message directions involving an app across two terminal seats and two app seats worked, including idle app conversations (notices arrived 1–5 seconds after sending).
 
 Choose a **Local** session and select your project folder in Claude Code's Code tab. Cloud sessions cannot reach this machine's install. Without a selected folder, the app uses a temporary scratch workspace; select a folder for a lasting seat. In the Codex app, open the project; the app uses `~/.codex`. Its shell runs in a sandbox with networking disabled: local `send` and `inbox` work, but remote sync and other network operations cannot run from that shell.

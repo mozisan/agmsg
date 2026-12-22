@@ -267,6 +267,17 @@ _uninstall_one() {
   # one, so matching the expanded SKILL_DIR is correct here.
   local SKILL_DIR_SLASH="$SKILL_DIR/"
 
+  # Remove only the user hooks belonging to this install before its
+  # scripts disappear. A profile override must point at the same home.
+  if [ -f "$SKILL_DIR/run/delivery-choice" ] && [ -f "$SKILL_DIR/scripts/daemon/channels/desktop-global.mjs" ]; then
+    local desktop_type
+    for desktop_type in codex claude-code; do
+      if grep -Fqx "$desktop_type"$'\t*\tdesktop' "$SKILL_DIR/run/delivery-choice"; then
+        bash "$SKILL_DIR/scripts/delivery-cli.sh" off --global --type "$desktop_type" || return 1
+      fi
+    done
+  fi
+
   # --- Remove slash commands and hooks from joined projects ---
   local TEAMS_DIR="$SKILL_DIR/teams"
   if [ -d "$TEAMS_DIR" ]; then

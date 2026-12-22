@@ -83,6 +83,17 @@ if [ -z "$TEAMS" ]; then
   exit 2
 fi
 
+PROJECT_PHYS="$(agmsg_canonical_path "$PROJECT")"
+desktop=0
+if [ "$TYPE" = claude-code ] && [ -f "$SKILL_DIR/run/delivery-choice" ]; then
+  # shellcheck disable=SC1091
+  . "$SKILL_DIR/scripts/lib/desktop-seat.sh"
+  if [ "$(agmsg_delivery_choice_get "$TYPE" "$PROJECT_PHYS")" = desktop ]; then
+    desktop=1
+    agmsg_desktop_prepare "$TYPE" "$PROJECT_PHYS" "$NAME" "$TEAMS"
+  fi
+fi
+
 # Attempt claim for each matching team. First failure aborts and reports the
 # offending team — callers should resolve that before retrying. Releases
 # already-claimed pairs in this same attempt so partial state doesn't leak.
@@ -177,7 +188,6 @@ BARE_SID="$(agmsg_instance_bare_sid "$SESSION_ID")"
 # Record the canonical (physical) project form -- the same spelling
 # codex-record-session.sh writes -- so role-session records carry one path
 # form across agent types (consumers canonicalize on read either way).
-PROJECT_PHYS="$(agmsg_canonical_path "$PROJECT")"
 while IFS= read -r team; do
   [ -z "$team" ] && continue
   agmsg_role_session_record "$team" "$NAME" "$BARE_SID" "$PROJECT_PHYS" "$TYPE" "$SESSION_ID" || true
@@ -196,7 +206,9 @@ NATIVE_MONITOR_REASON=""
 # Monitor is suggested. NATIVE_AGMSGD_STATE/REASON carry that answer.
 NATIVE_AGMSGD_STATE=""
 NATIVE_AGMSGD_REASON=""
-if [ "$TYPE" = claude-code ] && [ -n "${SKILL_DIR:-}" ] \
+if [ "$desktop" = 1 ]; then
+  agmsg_desktop_select "$TYPE" "$BARE_SID" "$PROJECT_PHYS" "${CLAUDE_CONFIG_DIR:-$HOME/.claude}" "$SESSION_ID" "$NAME" "$TEAMS"
+elif [ "$TYPE" = claude-code ] && [ -n "${SKILL_DIR:-}" ] \
    && [ -r "$SKILL_DIR/scripts/lib/seat-destination.sh" ]; then
   # The one writer of the seat's destination (#2095); SessionStart calls it too.
   # shellcheck source=scripts/lib/seat-destination.sh
@@ -352,7 +364,9 @@ while IFS= read -r team; do
 done <<< "$TEAMS"
 printf '\n'
 [ -z "$PLACEMENT_LINES" ] || printf '%s\n' "$PLACEMENT_LINES"
-if [ "$NATIVE_DELIVERY" -eq 1 ]; then
+if [ "$desktop" = 1 ]; then
+  echo "delivery=desktop"
+elif [ "$NATIVE_DELIVERY" -eq 1 ]; then
   echo "delivery=native"
 elif [ -n "$NATIVE_AGMSGD_REASON" ]; then
   printf 'delivery=agmsgd state=%s reason=%s\n' "$NATIVE_AGMSGD_STATE" "$NATIVE_AGMSGD_REASON"

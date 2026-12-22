@@ -33,6 +33,29 @@ agmsg_self_name_on_action "$TEAM" "$AGENT"
 source "$SCRIPT_DIR/lib/self-rename.sh"
 agmsg_self_rename_on_action "$TEAM" "$AGENT"
 
+# Serialize a manual read of a desktop seat with its synchronous hooks.
+# The lock outlives the temp-file trap below. Keep other seats on the
+# original path, even when this install has other desktop projects.
+if [ -f "$SCRIPT_DIR/../run/desktop.sqlite" ]; then
+  SKILL_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
+  # shellcheck disable=SC1091
+  . "$SCRIPT_DIR/lib/actas-lock.sh"
+  # shellcheck disable=SC1091
+  . "$SCRIPT_DIR/lib/role-session.sh"
+  agmsg_role_session_load "$TEAM" "$AGENT"
+  _desktop_type="$(_agmsg_role_session_field "$_AGMSG_ROLE_SESSION_PATH" type)"
+  if [ -f "$SKILL_DIR/run/desktop-active.$_desktop_type.$AGMSG_ROLE_SESSION_UUID" ]; then
+    # shellcheck disable=SC1091
+    . "$SCRIPT_DIR/lib/daemon-state.sh"
+    if [ "$(agmsg_delivery_choice_get "$_desktop_type" "$AGMSG_ROLE_SESSION_PROJECT")" = desktop ]; then
+      # shellcheck disable=SC1091
+      . "$SCRIPT_DIR/lib/registry-lock.sh"
+      agmsg_lock_acquire "$SKILL_DIR/run"
+      _desktop_locked=1
+    fi
+  fi
+fi
+
 # An inbox check must not create the store, so a team that has never been
 # written to has no file yet. Since the stores split per team that is the
 # ORDINARY state of a freshly joined team, not a broken install — before the
@@ -77,7 +100,11 @@ _arr="[$(printf '%s' "$UNREAD_JSONL" | LC_ALL=C paste -sd, -)]"
 # history.sh (#899): printf is a bash builtin, so writing a large value to a
 # temp file never execs and can hit neither that ceiling nor argv's at all.
 _agmsg_rows_sql=$(mktemp "${TMPDIR:-/tmp}/agmsg-inbox-rows.XXXXXX") || exit 13
-trap 'rm -f "$_agmsg_rows_sql"' EXIT HUP INT TERM
+if [ "${_desktop_locked:-}" = 1 ]; then
+  trap 'rm -f "$_agmsg_rows_sql"; agmsg_lock_release' EXIT
+else
+  trap 'rm -f "$_agmsg_rows_sql"' EXIT HUP INT TERM
+fi
 {
   printf "%s\n" "SELECT json_extract(value,'\$.from') || char(31) ||"
   printf "%s\n" "       replace(replace(${_AGMSG_SQL_BODY_DISPLAY}, char(13), ''), char(10), char(30)) || char(31) ||"
@@ -89,7 +116,11 @@ trap 'rm -f "$_agmsg_rows_sql"' EXIT HUP INT TERM
 } > "$_agmsg_rows_sql"
 ROWS=$(agmsg_sqlite ':memory:' < "$_agmsg_rows_sql")
 rm -f "$_agmsg_rows_sql"
-trap - EXIT HUP INT TERM
+if [ "${_desktop_locked:-}" = 1 ]; then
+  trap agmsg_lock_release EXIT
+else
+  trap - EXIT HUP INT TERM
+fi
 
 COUNT=$(printf '%s\n' "$ROWS" | wc -l | tr -d ' ')
 echo "$COUNT new message(s):"

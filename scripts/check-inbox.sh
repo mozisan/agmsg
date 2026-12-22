@@ -153,6 +153,14 @@ SESSION_ID=$(printf '%s' "$INPUT" \
 # registry lookup by design (its other callers rely on that).
 PROJECT="$(agmsg_resolve_project "$PROJECT" "$TYPE")"
 
+# A previously loaded turn hook can still fire after a mode change. It
+# must not race the desktop hook or fall back to the first registration.
+if [ -f "$SKILL_DIR/run/delivery-choice" ]; then
+  # shellcheck disable=SC1091
+  . "$SCRIPT_DIR/lib/daemon-state.sh"
+  [ "$(agmsg_delivery_choice_get "$TYPE" "$PROJECT")" != desktop ] || exit 0
+fi
+
 # Consume exact (team, agent) TSV rows instead of independently flattened
 # agent/team lists. For multiple agents, preserve the existing first-agent
 # policy, but subscribe only to that agent's actual team rows.

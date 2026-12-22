@@ -132,6 +132,14 @@ fi
 # detached watcher (no agent process to walk to) degrades to the ancestor /
 # git-common-dir signals, which still recover the nested/worktree cases.
 PROJECT_PATH="$(agmsg_resolve_project "$PROJECT_PATH" "$AGENT_TYPE")"
+if [ -f "$SKILL_DIR/run/delivery-choice" ]; then
+  # shellcheck disable=SC1091
+  . "$SCRIPT_DIR/lib/daemon-state.sh"
+  if [ "$(agmsg_delivery_choice_get "$AGENT_TYPE" "$PROJECT_PATH")" = desktop ]; then
+    echo "agmsg: desktop hooks deliver this project's inbox. No Monitor is needed." >&2
+    exit 0
+  fi
+fi
 
 # Disambiguate parallel --continue/--resume sessions that share a session_id
 # (#93). All per-process state below — pidfile, actas owner, ready
